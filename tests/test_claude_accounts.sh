@@ -51,7 +51,7 @@ assert_match "...its Keychain item is the hashed name, like b's" "$(py "print(c.
 assert_eq "...the default folder keeps Claude Code's own name (legacy sessions still running)" "Claude Code-credentials" "$(py "print(c.service_name('$HOME/.claude'))")"
 py "c.write_cache(c.local_accounts())"
 assert_eq "a session on a's folder" "a $UA2" "$(py "x = c.session_account({'CLAUDE_CONFIG_DIR': '$HOME/.claude/account-a'}); print(x['name'], x['org_uuid'])")"
-assert_eq "a session still on the default folder (started before the move): a, uuid unknown" "a None" "$(py "x = c.session_account({}); print(x['name'], x['org_uuid'])")"
+assert_eq "a session on the default folder, once a moved: unknown (that folder holds no login; the user, 2026-12-04)" "None" "$(py "print(c.session_account({}))")"
 rm -r "$HOME/.claude/account-a"
 
 section "the Keychain service name: Claude Code's own for the default folder, a folder hash for another"

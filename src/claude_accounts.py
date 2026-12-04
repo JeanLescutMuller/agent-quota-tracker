@@ -110,15 +110,18 @@ def write_cache(l_accounts: list[dict]) -> None:
 
 def session_account(env=None) -> dict | None:
     """The account of the session whose environment is `env` (default: ours): {"name", "org_uuid" (None when the cache
-    does not know it yet), "config_dir"}, or None when unknown. The default folder is the account named a,
-    so a single-account machine needs no cache; another folder must be in it: never guess (the quota of an unknown
-    account is not recorded)."""
+    does not know it yet), "config_dir"}, or None when unknown. Exact, never a guess (the user, 2026-12-04; FOR_READERS
+    rule 19): Claude Code takes its login from its config folder (CLAUDE_CONFIG_DIR, else ~/.claude), and accounts.json
+    maps each logged-in folder to its account. One exception: no accounts.json yet (an old single-account machine before
+    its first poll): the default folder is a. Once a moved to ~/.claude/account-a, the default folder holds no login: a
+    session there is neither a nor b, so None (the quota of an unknown account is not recorded)."""
     env = os.environ if env is None else env
     key = norm(env.get("CLAUDE_CONFIG_DIR") or home_dir())
-    d = read_cache().get(key)
+    d_cache = read_cache()
+    d = d_cache.get(key)
     if d:
         return {"config_dir": key, **d}
-    if key == norm(home_dir()):
+    if not d_cache and key == norm(home_dir()):
         return {"config_dir": key, "name": "a", "org_uuid": None}
     return None
 
