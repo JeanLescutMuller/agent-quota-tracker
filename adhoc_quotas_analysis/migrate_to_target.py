@@ -611,8 +611,7 @@ def accounts_v5() -> None:
         if "is_main" in l_cols:
             db.execute("DROP TABLE accounts")
         db.execute(usage_db.ACCOUNTS_TABLE.replace("CREATE TABLE accounts", "CREATE TABLE IF NOT EXISTS accounts"))
-        db.execute(usage_db.LATEST_BY_ACCOUNT_VIEW.strip())
-        db.execute(usage_db.LATEST_VIEW.strip())
+        db.execute(usage_db.LATEST_BY_ACCOUNT_VIEW.strip())   # `latest` not recreated: gone since 2026-12-04
         db.execute(f"PRAGMA user_version = {usage_db.SCHEMA_VERSION}")
         db.execute("COMMIT")
         say(f"account_quotas.db: v{usage_db.SCHEMA_VERSION}, accounts without is_main (the poller refills it), views rebuilt")
@@ -639,14 +638,15 @@ def accounts_v4() -> None:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE INDEX IF NOT EXISTS account_quotas_account ON account_quotas(account, ts)")
         db.execute(usage_db.ACCOUNTS_TABLE.replace("CREATE TABLE accounts", "CREATE TABLE IF NOT EXISTS accounts"))
-        for view, sql in (("latest", None), ("latest_by_account", usage_db.LATEST_BY_ACCOUNT_VIEW), ("latest", usage_db.LATEST_VIEW)):
+        # `latest` dropped, not recreated: the view is gone since 2026-12-04 (usage_db UPGRADES).
+        for view, sql in (("latest", None), ("latest_by_account", usage_db.LATEST_BY_ACCOUNT_VIEW)):
             db.execute(f"DROP VIEW IF EXISTS {view}")
             if sql:
                 db.execute(sql.strip())
         db.execute(f"PRAGMA user_version = {usage_db.SCHEMA_VERSION}")
         db.execute("COMMIT")
-        say(f"account_quotas.db: v{usage_db.SCHEMA_VERSION}; latest now reads "
-            f"{db.execute('SELECT source, machine, five_hour_pct, seven_day_pct FROM latest').fetchone()}")
+        say(f"account_quotas.db: v{usage_db.SCHEMA_VERSION}; latest_by_account now reads "
+            f"{db.execute('SELECT source, machine, five_hour_pct, seven_day_pct FROM latest_by_account').fetchall()}")
     else:
         say("account_quotas.db: absent, nothing to do")
     path = folder / "sessions_usages.db"

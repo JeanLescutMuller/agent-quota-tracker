@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Collector for the Claude statusline payload: the JSON Claude Code hands
 every statusline render. Run by `agent-tracker tick` (agent_tracker.py),
-which my-setup chains in front of agent-statusline's display; until that
-switch, also by the compatibility wrapper statusline_payload_reader.py. That
+which my-setup chains in front of agent-statusline's display. That
 payload is the only free, per-render source of Claude's quota percent
 (doc/upstream.md §3.1).
 

@@ -110,7 +110,7 @@ assert_eq "the layout now has two panes, as tmux says" "$(tmux display -p -t wor
 assert_contains "...a split layout" "$(jqf .window_layout "$SEEN2")" "{"
 
 # ---------------------------------------------------------------- the usage recording and quota_latest.json
-section "tick records the usage, as statusline_payload_reader.py did, and quota_latest.json"
+section "tick records the usage (statusline_usage.store) and quota_latest.json"
 q() { python3 -c "import sqlite3; print(sqlite3.connect('$DATA/claude/$1').execute(\"$2\").fetchone()[0])"; }
 assert_eq "an account reading per Claude session, dated by the transcript's last answer" "2 $T_ANSWER" \
     "$(q account_quotas.db "SELECT COUNT(*) || ' ' || MAX(ts) FROM account_quotas WHERE source = 'claude_statusline'")"
@@ -407,9 +407,5 @@ python3 -c "import sys; sys.path.insert(0, '$REPO_ROOT/src'); import codex_quota
 assert_status "codex_quota_api_poller imports agent_tracker (no heartbeat file)" 0 $?
 assert_contains "claude-quota.sh reads last-seen-age, not the heartbeat" "$(cat "$REPO_ROOT/jobs/claude-quota.sh")" "agent_tracker.py last-seen-age --agent claude"
 assert_not_contains "...no heartbeat any more" "$(grep -v '^#' "$REPO_ROOT/jobs/claude-quota.sh")" "heartbeat"
-
-section "the compatibility wrapper still prints its six fields"
-out="$(python3 "$REPO_ROOT/src/statusline_payload_reader.py" < "$S/p1.json")"
-assert_eq "six fields" "6" "$(awk -F $'\034' '{print NF}' <<< "$out")"
 
 harness_summary

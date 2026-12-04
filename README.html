@@ -263,7 +263,7 @@
       <!-- readers -->
       <text class="small" x="24" y="800" style="font-weight: 600">READ BY</text>
       <text x="24" y="822" style="fill: var(--statusline)">agent-statusline</text><text class="small" x="150" y="822">← what statusline render prints</text>
-      <text x="24" y="846" style="fill: var(--reader)">auto-job-apply</text><text class="small" x="150" y="846">← claude/account_quotas.db (view latest)</text>
+      <text x="24" y="846" style="fill: var(--reader)">auto-job-apply</text><text class="small" x="150" y="846">← claude/account_quotas.db (view latest_by_account)</text>
       <text class="small" x="804" y="800" style="font-weight: 600">READ BY</text>
       <text x="804" y="822" style="fill: var(--reader)">readers, graphs (FOR_READERS.md)</text>
       <text class="small" x="804" y="846">← Categories 1 and 3</text>
@@ -290,7 +290,7 @@
   <div class="card">
     <table>
       <tr><th>Cat.</th><th>Database</th><th>Table</th><th>One row =</th><th>Unit</th><th>Stated by / computed from</th></tr>
-      <tr><td rowspan="2"><span class="cat c1">1</span></td><td rowspan="2"><code>claude/account_quotas.db</code><br><small>Mac and VM, the same rows</small></td><td><code>account_quotas</code> + view <code>latest</code></td><td>one reading, <b>+ the machine that observed it</b></td><td>% 5h and 7d, reset times</td><td>Anthropic API, statusline</td></tr>
+      <tr><td rowspan="2"><span class="cat c1">1</span></td><td rowspan="2"><code>claude/account_quotas.db</code><br><small>Mac and VM, the same rows</small></td><td><code>account_quotas</code> + view <code>latest_by_account</code></td><td>one reading, <b>+ the machine that observed it</b></td><td>% 5h and 7d, reset times</td><td>Anthropic API, statusline</td></tr>
       <tr><td><code>poll_errors</code></td><td>one failed poll</td><td>—</td><td>—</td></tr>
       <tr><td rowspan="3"><span class="cat c2">2</span></td><td rowspan="2"><code>claude/sessions_usages.db</code><br><small>each machine, its own</small></td><td><code>session_snapshots</code></td><td>one session's running total, when it changes</td><td>$ (all models together), cache statistics</td><td>Claude Code (statusline)</td></tr>
       <tr><td><code>telemetry</code> + view <code>telemetry_requests</code></td><td>one telemetry event (the view: one per request)</td><td>tokens + $</td><td>Claude Code (OTLP)</td></tr>
@@ -335,7 +335,6 @@
 │                                   transcript_reader/ (Codex offsets)
 ├── logs/                           otel-receiver.{log,err};
 │                                   tick-errors.log, hook-errors.log;
-│                                   statusline_reader.err (old wrapper)
 └── com.jeanlescut.agent-usage-     trigger files (symlinked
     tracker.*.plist / .service        from the OS folders)</pre>
   </div>
@@ -353,7 +352,7 @@
     </table>
     <p class="note"><b>Dedup</b>: the gate drops only a re-render (same session, <code>observed_at</code>, percents and resets); a new observation with the same percent is kept. <b><code>poll_errors</code> stays on its machine</b> <span class="badge b-planned">P2</span>: a 429 or a 401 concerns one machine's login token.</p>
   </div>
-  <h3 id="reset">3.2 · View <code>latest</code> and the reset rule <span class="badge b-planned">P5</span></h3>
+  <h3 id="reset">3.2 · View <code>latest_by_account</code> and the reset rule <span class="badge b-planned">P5</span></h3>
   <div class="card">
     <svg viewBox="0 0 1000 250" width="100%" role="img" aria-label="Timeline: a reading at 10:00 reports 50 percent and a reset at 12:00; after 12:00 the five-hour bar shows 0 percent while the seven-day bar keeps its value">
       <line class="axis" x1="40" y1="200" x2="960" y2="200"/>
@@ -374,14 +373,14 @@
     </svg>
     <table style="margin-top: 8px">
       <tr><th>For each window (5h, 7d) separately</th><th>Stored in the database</th></tr>
-      <tr><td><code>reset_dt &lt;= now</code> → the view <code>latest</code> reads <b>0%</b> and an empty reset; otherwise the reading. <code>reset_dt</code> is the one the latest reading reported. agent-statusline gets it printed by <code>statusline_payload_reader.py</code>; auto-job-apply queries the view.</td><td>only real observations, with their reset times (<code>five_hour_resets_ts</code>, <code>seven_day_resets_ts</code>); no predicted rows</td></tr>
+      <tr><td><code>reset_dt &lt;= now</code> → the view <code>latest_by_account</code> reads <b>0%</b> and an empty reset; otherwise the reading. <code>reset_dt</code> is the one the latest reading reported. auto-job-apply queries the view; the status line reads <code>quota_latest.&lt;name&gt;.json</code>.</td><td>only real observations, with their reset times (<code>five_hour_resets_ts</code>, <code>seven_day_resets_ts</code>); no predicted rows</td></tr>
     </table>
     <table style="margin-top: 8px">
-      <tr><th>Time</th><th>Stored</th><th><code>latest</code> gives</th></tr>
+      <tr><th>Time</th><th>Stored</th><th><code>latest_by_account</code> gives</th></tr>
       <tr><td>10:00</td><td>a reading: 5h 50%, resets 12:00; 7d 20%, resets Monday 19:00</td><td>5h 50% · 7d 20%</td></tr>
       <tr><td>12:30, no newer reading</td><td>nothing new</td><td><b>5h 0%, no reset time</b> · 7d 20%</td></tr>
     </table>
-    <p class="note">Columns of <code>latest</code>: <code>ts, dt, source, machine, five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts</code>.</p>
+    <p class="note">Columns of <code>latest_by_account</code>: <code>account, name, ts, dt, source, machine, five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts</code>.</p>
   </div>
   <h3 id="sync">3.3 · The sync <span class="badge b-planned">P3</span></h3>
   <div class="card">
@@ -427,13 +426,12 @@ claude_quota_api_poller.py --sync-with=H-Frank-1
   <h3 id="accounts">3.5 · Several Claude accounts <span class="badge b-planned">2026-11-19</span></h3>
   <p>my-setup's <code>claude-account</code> runs sessions on several claude.ai accounts. Every account is a folder <code>~/.claude/account-NAME/</code> (<code>CLAUDE_CONFIG_DIR</code> and <code>CLAUDE_ACCOUNT=NAME</code> in its sessions); account <b>a</b> was Claude Code's default folder <code>~/.claude</code> until 2026-11-21. <b>No account is preferred</b> (2026-11-22). An account's id is its organization uuid, the same on every machine. Plan: <code>doc/plan_multi_account_2026-11-19.md</code>.</p>
   <pre>session on account X ──tick──► account_quotas (account = uuid of X) ──► latest_by_account ──► quota_latest.X.json ──► X's status line
-                                                                  └──► latest = the account with the most room (readers that mean "the quota")
 poller, every minute: each account logged in here: its own token, its own freshness, its own 429 wait</pre>
   <table>
     <tr><th>Piece</th><th>What</th></tr>
     <tr><td><code>account_quotas.account</code>, <code>telemetry.account</code></td><td>the organization uuid; NULL = before 2026-11-19 = the account named a (never backfilled). Migrations <code>migrate_to_target.py accounts-v4</code>, <code>accounts-v5</code></td></tr>
     <tr><td>table <code>accounts</code></td><td>this machine's accounts: <code>name</code>, <code>org_uuid</code>, <code>config_dir</code>, written by the poller through the gate</td></tr>
-    <tr><td>view <code>latest</code></td><td><b>the reading of the account with the most room left</b> (room = 100 - max(5h %, 7d %); a reading younger than 15 min first; a tie: the first name)</td></tr>
+    <tr><td>view <code>latest</code></td><td>removed 2026-12-04 (schema 6); readers take the session's account in <code>latest_by_account</code></td></tr>
     <tr><td>view <code>latest_by_account</code></td><td>one row per account, same reset rule</td></tr>
     <tr><td><code>quota_latest.&lt;name&gt;.json</code>, <code>accounts.json</code></td><td>one file per account (same shape + <code>account_name</code>, <code>account</code>); the cache <code>tick</code> reads</td></tr>
     <tr><td><code>tick</code></td><td>the session's account from <code>CLAUDE_CONFIG_DIR</code>; unknown account: no quota reading (never a guess)</td></tr>
@@ -444,7 +442,7 @@ poller, every minute: each account logged in here: its own token, its own freshn
   <div class="card">
     <table>
       <tr><th>Store</th><th>Tables</th><th>Written by</th></tr>
-      <tr><td><code>data/claude/sessions_usages.db</code></td><td><code>session_snapshots</code> (statusline: session cost, cache statistics), <code>telemetry</code> (one row per event, Claude Code's own $), view <code>telemetry_requests</code></td><td><code>ingest_session_usage.py</code>, from <code>statusline_payload_reader.py</code> and <code>telemetry_receiver.py</code> (service <code>otel</code>)</td></tr>
+      <tr><td><code>data/claude/sessions_usages.db</code></td><td><code>session_snapshots</code> (statusline: session cost, cache statistics), <code>telemetry</code> (one row per event, Claude Code's own $), view <code>telemetry_requests</code></td><td><code>ingest_session_usage.py</code>, from <code>statusline_usage.py</code> (<code>agent-tracker tick</code>) and <code>telemetry_receiver.py</code> (service <code>otel</code>)</td></tr>
       <tr><td><code>~/.claude/projects/**/*.jsonl</code></td><td>Claude Code's transcripts</td><td>Claude Code; deleted after 365 days</td></tr>
     </table>
     <p class="note">Never sent anywhere. No $ computed by us: the only $ is Claude Code's own (telemetry, snapshots).</p>
@@ -526,17 +524,16 @@ requests 2 · in 6 · out 351 · cache read 643,761 · write 5m 0 · write 1h 72
       <tr><td><code>agent-tracker tick</code> in the <code>statusLine</code> chain</td><td>my-setup</td><td>Claude Code, every 10 s + each message</td><td>stdin to stdout byte for byte, then <code>last_seen.json</code>, the usage rows, <code>quota_latest.json</code> (section 14)</td></tr>
       <tr><td><code>~/opt/agent-tracker/data/claude/quota_latest.json</code></td><td>this repo: <code>tick</code> and the pollers, when fresher</td><td>agent-statusline's Claude provider</td><td>the account's freshest reading, <code>rate_limits</code> shape; the reader applies the reset rule</td></tr>
     </table>
-    <p class="note">Until that switch, the old interface still works (the compatibility wrapper):</p>
+    <p class="note">The old interface, <code>src/statusline_payload_reader.py</code> (it printed the view <code>latest</code> as six fields), was removed on 2026-12-04.</p>
     <table>
       <tr><th>Interface (old)</th><th>Written by</th><th>Read by</th><th>What</th></tr>
-      <tr><td><code>~/opt/agent-tracker/src/statusline_payload_reader.py</code></td><td>this repo (deployed, executable; <code>install.sh</code> writes its first line, this machine's python with <code>-S</code>, and its machine name)</td><td>agent-statusline's Claude provider runs it on every render</td><td>takes the raw payload (which fields it keeps is this repo's business), stores the reading, then prints the account's freshest one - the view <code>latest</code>: any session, poller or machine, the reset rule applied - as one line of six <code>\x1c</code>-separated fields, <code>five_pct five_reset week_pct week_reset source observed_at</code>. Always exits 0; no line: the status line shows its own session's reading</td></tr>
       <tr><td><code>~/opt/agent-statusline/state/heartbeat/{claude,codex}</code></td><td>agent-statusline, every render (removed 2026-11)</td><td>nobody since 2026-11: the quota jobs read <code>data/sessions/*/last_seen.json</code></td><td>only the mtime: a status line is on screen</td></tr>
     </table>
     <p class="note">Without agent-statusline there are no statusline readings: Claude Code runs a single <code>statusLine</code> command. The quota then comes from the poller only, and there are no session snapshots.</p>
   </div>
   <h3 id="autojobapply">7.2 · auto-job-apply</h3>
   <div class="card">
-    <p style="margin: 0"><code>runner/limits.py</code> reads <code>SELECT five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts, ts FROM latest</code> from <code>account_quotas.db</code>, opened with <code>PRAGMA query_only = ON</code>.</p>
+    <p style="margin: 0"><code>runner/limits.py</code> reads its account's row of <code>latest_by_account</code> (the view <code>latest</code> until 2026-12-04) from <code>account_quotas.db</code>, opened with <code>PRAGMA query_only = ON</code>.</p>
   </div>
   <h3 id="readers">7.3 · Every other reader <span class="badge b-planned">P11</span></h3>
   <div class="card">
@@ -555,11 +552,11 @@ requests 2 · in 6 · out 351 · cache read 643,761 · write 5m 0 · write 1h 72
       <div class="flow">
         <div class="node vendor">Claude Code renders its statusline<small>payload on stdin</small></div><span class="arr">→</span>
         <div class="node statusline">claude-statusline-command.sh<small>agent-statusline</small></div><span class="arr">→</span>
-        <div class="node tracker">agent-tracker tick<small>chained before the display (my-setup); until the switch, statusline_payload_reader.py</small></div>
+        <div class="node tracker">agent-tracker tick<small>chained before the display (my-setup)</small></div>
         <div class="fork">
           <div class="flow"><span class="arr">→<i>%</i>→</span><div class="node tracker">ingest_account_quota.py</div><span class="arr">→</span><div class="node db k1">claude/account_quotas.db</div></div>
           <div class="flow"><span class="arr">→<i>session $</i>→</span><div class="node tracker">ingest_session_usage.py</div><span class="arr">→</span><div class="node db k2">claude/sessions_usages.db<small>session_snapshots · Category 2</small></div></div>
-          <div class="flow"><span class="arr">→<i>prints</i>→</span><div class="node tracker">freshest reading, reset rule applied<small>six fields, view latest</small></div><span class="arr">→</span><div class="node statusline">statusline displays it</div></div>
+          <div class="flow"><span class="arr">→<i>writes</i>→</span><div class="node tracker">freshest reading of the session's account<small>quota_latest.&lt;name&gt;.json</small></div><span class="arr">→</span><div class="node statusline">statusline displays it</div></div>
         </div>
       </div>
     </div>
@@ -644,7 +641,7 @@ requests 2 · in 6 · out 351 · cache read 643,761 · write 5m 0 · write 1h 72
       <tr><td>Category 3 <code>slots</code> (<code>aggregates</code>, Mac and VM)</td><td><span class="badge b-live">LIVE</span></td><td>history since 2026-07-30; <code>usd</code> since 2026-09-30</td></tr>
       <tr><td>the Mac's slots on the VM</td><td><span class="badge b-live">LIVE</span></td><td><code>data/claude/aggregates/chan-lescut-macbook-pro.db</code>, the same rows as the Mac's</td></tr>
       <tr><td>P13 <code>data/claude/intermediary.db</code>, P14 one aggregates file per machine</td><td><span class="badge b-live">LIVE</span></td><td>since 2026-10-12 18:45 UTC; the slots still equal a separate count of every request (Mac 3,331, VM 41)</td></tr>
-      <tr><td>readers: agent-statusline, auto-job-apply</td><td><span class="badge b-live">LIVE</span></td><td>the printed line; the view <code>latest</code></td></tr>
+      <tr><td>readers: agent-statusline, auto-job-apply</td><td><span class="badge b-live">LIVE</span></td><td><code>quota_latest.&lt;name&gt;.json</code>; the view <code>latest_by_account</code></td></tr>
       <tr><td>Category 4</td><td><span class="badge b-planned">PARTIAL</span></td><td>a reader's (<code>FOR_READERS.md</code>); this repo's own analysis: <code>adhoc_quotas_analysis/</code>; the page <code>usage-dashboard</code> (since 2026-11-24: $, tokens and quotas per hour, by repo, machine, job, account, model, with a filter on each; built when you look, nothing stored)</td></tr>
       <tr><td>Codex: <code>codex-quota</code>, <code>codex-plan-history</code>, its turns (Mac)</td><td><span class="badge b-live">LIVE</span></td><td>outside the four categories; its rows no longer reach the VM (section 13)</td></tr>
     </table>
@@ -659,7 +656,7 @@ bash tests/run.sh    # hermetic</pre>
       <tr><th>Something looks wrong in…</th><th>Look at (on that machine)</th></tr>
       <tr><td>any job: <code>claude-quota</code>, <code>aggregates</code>, <code>codex-*</code></td><td>job-runner's dashboard <code>http://babisnas:8097</code> (each check's status and last line; red when a job stops succeeding); the full output of each run in <code>~/opt/job-runner/logs/agent-tracker.&lt;job&gt;/&lt;machine&gt;/</code>, its statuses in <code>~/opt/job-runner/status/agent-tracker.&lt;job&gt;/&lt;machine&gt;.tsv</code></td></tr>
       <tr><td>the session files</td><td><code>agent-tracker check</code> (one line per problem), <code>agent-tracker now</code>; <code>~/opt/agent-tracker/logs/{tick,hook}-errors.log</code></td></tr>
-      <tr><td>the quota shown by the status line</td><td><code>~/opt/agent-tracker/data/claude/quota_latest.json</code>, <code>~/opt/agent-tracker/logs/tick-errors.log</code>; before the switch <code>~/opt/agent-tracker/logs/statusline_reader.err</code> (the reader's last failure, with its time and traceback; absent when it never failed), then <code>SELECT * FROM latest</code></td></tr>
+      <tr><td>the quota shown by the status line</td><td><code>~/opt/agent-tracker/data/claude/quota_latest.json</code>, <code>~/opt/agent-tracker/logs/tick-errors.log</code>; then <code>SELECT * FROM latest_by_account</code></td></tr>
       <tr><td>the sync between the machines</td><td>the Mac's <code>claude-quota</code> runs (its last line says <code>sync ↑n ↓n</code> or <code>H-Frank-1 not reached</code>); <code>state/sync/claude_quotas.json</code> (watermarks, last success)</td></tr>
       <tr><td>the slots, or their copy on the VM</td><td><code>python3 adhoc_quotas_analysis/migrate_to_target.py check-intermediary</code> (the slots against a separate count); the Mac's <code>aggregates</code> runs (<code>sent n to H-Frank-1</code>); <code>state/push/watermarks.json</code></td></tr>
       <tr><td>telemetry</td><td><code>~/opt/agent-tracker/logs/otel-receiver.{log,err}</code>; <code>launchctl print gui/$(id -u)/com.jeanlescut.agent-tracker.otel</code> (VM: <code>systemctl --user status</code>)</td></tr>
@@ -685,7 +682,7 @@ bash tests/run.sh    # hermetic</pre>
       <tr><td>P2</td><td><code>poll_errors</code> never synced</td><td>a 429 or a 401 is about one machine's login token</td><td>—</td></tr>
       <tr><td>P3</td><td>the Mac syncs, the VM is passive; both ways in one ssh call, every 2 min</td><td>the VM cannot reach the Mac (NAT, sleep)</td><td><code>--peer</code> (one-way copies); the push of whole databases (128 MB for the first sync)</td></tr>
       <tr><td>P4</td><td>thresholds Mac 110 / 300 s, VM 290 / 480 s</td><td>the Mac polls first; the VM only once the Mac's reading could not have arrived</td><td>—</td></tr>
-      <tr><td>P5</td><td>the reset rule in the view <code>latest</code>, applied when read</td><td>the database keeps only observations</td><td>predicted 0% rows; a state file <code>state/quota/claude</code></td></tr>
+      <tr><td>P5</td><td>the reset rule in the view <code>latest_by_account</code>, applied when read</td><td>the database keeps only observations</td><td>predicted 0% rows; a state file <code>state/quota/claude</code></td></tr>
       <tr><td>P6</td><td>the reader is executable and prints the line itself</td><td>one process per render (about 24 ms)</td><td>a <code>bin/</code> wrapper + a state file read afterwards</td></tr>
       <tr><td>P7</td><td>the intermediary tables local and deletable</td><td>everything in it is rebuilt from Category 2</td><td><code>requests</code> kept in <code>sessions_usages.db</code> with a $ computed by us</td></tr>
       <tr><td>P8</td><td><code>cache_write_unknown_tokens</code></td><td>telemetry gives no 5m / 1h split (6% of cache writes)</td><td>—</td></tr>

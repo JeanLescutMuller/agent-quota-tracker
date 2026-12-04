@@ -43,7 +43,11 @@ AGENTS = ("claude", "codex")
 #    migrate_to_target.py accounts-v4); telemetry.account (sessions_usages.db).
 # 5: no main account (2026-11-22, migrate_to_target.py accounts-v5): `accounts` without is_main; `latest` = the account with the
 #    most room left.
-SCHEMA_VERSION = 5
+# 6: no view `latest` (2026-12-04): readers use `latest_by_account` and the session's account. In place, see UPGRADES.
+SCHEMA_VERSION = 6
+# In-place upgrades, run by connect() on the first open for writing after a deploy: {version: the statements that bring
+# it to version + 1}. A database below 5 needs migrate_to_target.py's steps first.
+UPGRADES = {5: ("DROP VIEW IF EXISTS latest",)}
 BUSY_TIMEOUT_MS = 10_000
 
 _ACCOUNT_TABLES = """
@@ -108,19 +112,7 @@ CREATE VIEW latest_by_account AS
           FROM account_quotas WHERE five_hour_pct IS NOT NULL OR seven_day_pct IS NOT NULL) r
     WHERE r.rn = 1"""
 
-# The reading of the account with the most room left: room = 100 - max(5h %, 7d %), the same rule as my-setup's
-# `claude` command (files/claude_account_menu.py). A reading younger than 15 minutes comes first (an account nobody uses
-# any more must not win with an old reading that the reset rule shows at 0%); a tie goes to the first name.
-LATEST_VIEW = """
-CREATE VIEW latest AS
-    SELECT ts, dt, source, machine, five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts
-    FROM latest_by_account
-    ORDER BY ts >= CAST(strftime('%s', 'now') AS INTEGER) - 900 DESC,
-             100 - MAX(COALESCE(five_hour_pct, 0), COALESCE(seven_day_pct, 0)) DESC,
-             COALESCE(name, '~'), ts DESC
-    LIMIT 1"""
-
-ACCOUNT_SCHEMA = _ACCOUNT_TABLES + ACCOUNTS_TABLE + ";\n" + LATEST_BY_ACCOUNT_VIEW + ";\n" + LATEST_VIEW + ";\n"
+ACCOUNT_SCHEMA = _ACCOUNT_TABLES + ACCOUNTS_TABLE + ";\n" + LATEST_BY_ACCOUNT_VIEW + ";\n"
 
 SESSIONS_SCHEMA = """
 CREATE TABLE session_snapshots (     -- the statusline's per-session cumulative cost and cache statistics
@@ -328,7 +320,8 @@ def connect(path: Path, schema: str, readonly: bool = False) -> sqlite3.Connecti
     WAL lets readers (the statusline, every 5 min the pollers) run while a
     writer commits; the busy timeout absorbs concurrent writers (every open
     Claude session's statusline). A read-only open of a missing database
-    returns None rather than creating it.
+    returns None rather than creating it. An open for writing also runs
+    UPGRADES on a database of an older version (once, under the write lock).
 
     Read-only means `PRAGMA query_only`, not a `mode=ro` URI: macOS's system
     SQLite intermittently fails a mode=ro open with "unable to open database
@@ -347,17 +340,24 @@ def connect(path: Path, schema: str, readonly: bool = False) -> sqlite3.Connecti
     db = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
     db.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     db.execute("PRAGMA synchronous = NORMAL")
-    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == 0 or version in UPGRADES:
         # BEGIN IMMEDIATE takes the write lock first, so two processes
-        # creating the same new database can't both run the schema.
+        # creating (or upgrading) the same database can't both run the schema.
         db.execute("BEGIN IMMEDIATE")
         try:
-            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
                 # One statement at a time: executescript() would commit the
                 # open transaction first.
                 for statement in [s for s in schema.split(";\n") if s.strip()]:
                     db.execute(statement)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            while version in UPGRADES:
+                for statement in UPGRADES[version]:
+                    db.execute(statement)
+                version += 1
+                db.execute(f"PRAGMA user_version = {version}")
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")

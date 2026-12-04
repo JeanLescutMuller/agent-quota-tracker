@@ -35,7 +35,7 @@ adding a tier it has no equivalent of:
    recompute_codex_events.py and AGENTS.md's 2026-08-30 correction), fresher
    than any poll here could be. Skip entirely. claude_quota_api_poller.py has no
    equivalent tier - Claude Code's in-memory rate-limit state is never
-   written to disk on its own (see statusline_payload_reader.py), so
+   written to disk on its own (see statusline_usage.py), so
    polling is Claude's *only* source of truth even mid-session.
 2. Otherwise, a Codex session's last_seen.json (data/sessions/<uuid>/,
    written by `agent-tracker tick --agent codex`; agent_tracker.newest_seen_age;

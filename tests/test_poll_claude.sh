@@ -37,7 +37,7 @@ assert_eq "URLError stays a network error" "network URLError" \
 
 # poll_once <fetch_usage return expression> -> runs main() with the token
 # and request faked, against a temp runtime; prints "<readings> <failed
-# attempts> <latest view's source, or none>".
+# attempts> <the freshest reading's source in latest_by_account, or none>".
 poll_once() {
     local dir; dir="$(mktemp -d "${TMPDIR:-/tmp}/th-poll.XXXXXX")"
     HOME="$dir" AGENT_TRACKER_HOME="$dir" python3 -c "
@@ -56,7 +56,7 @@ print(d.execute('SELECT COUNT(*) FROM account_quotas').fetchone()[0], d.execute(
 "
     python3 -c "
 import sqlite3
-row = sqlite3.connect('$dir/data/claude/account_quotas.db').execute('SELECT source FROM latest').fetchone()
+row = sqlite3.connect('$dir/data/claude/account_quotas.db').execute('SELECT source FROM latest_by_account ORDER BY ts DESC LIMIT 1').fetchone()
 print(row[0] if row else 'none')"
     rm -rf "$dir"
 }
@@ -163,7 +163,8 @@ assert_eq "...one reading per account, each with its organization uuid" "$UA	cla
 $UB	claude_api" "$(mq "SELECT account, source FROM account_quotas ORDER BY ts, rowid")"
 assert_eq "...the accounts table names them" "a	$UA
 b	$UB" "$(mq "SELECT name, org_uuid FROM accounts ORDER BY name")"
-assert_eq "...latest is the account with the most room (b), latest_by_account has both" "20.0	2" "$(mq "SELECT (SELECT seven_day_pct FROM latest), (SELECT COUNT(*) FROM latest_by_account)")"
+assert_eq "...latest_by_account has both, by name" "a	50.0
+b	20.0" "$(mq "SELECT name, seven_day_pct FROM latest_by_account ORDER BY name")"
 assert_eq "...a's own file, with its name and uuid" "50 a $UA" "$(jq -r '"\(.seven_day.used_percentage) \(.account_name) \(.account)"' "$MA/rt/data/claude/quota_latest.a.json")"
 assert_eq "...no file without a name" "no" "$([ -e "$MA/rt/data/claude/quota_latest.json" ] && echo yes || echo no)"
 assert_eq "...b's own file, with its name and uuid" "20 b $UB" "$(jq -r '"\(.seven_day.used_percentage) \(.account_name) \(.account)"' "$MA/rt/data/claude/quota_latest.b.json")"
@@ -209,7 +210,7 @@ assert_eq "the VM got the Mac's readings, labelled mac" "$mac_before" "$(peer_db
 assert_eq "the Mac got the VM's two, labelled vm, the old one included" "2" "$(local_db "SELECT COUNT(*) FROM account_quotas WHERE machine = 'vm'")"
 assert_eq "the same rows on both sides (row_hash)" "$(peer_db "SELECT group_concat(row_hash) FROM (SELECT row_hash FROM account_quotas ORDER BY row_hash)")" \
     "$(local_db "SELECT group_concat(row_hash) FROM (SELECT row_hash FROM account_quotas ORDER BY row_hash)")"
-assert_eq "the Mac's latest is the VM's fresher reading" "vm	50.0" "$(local_db "SELECT machine, five_hour_pct FROM latest")"
+assert_eq "the Mac's latest is the VM's fresher reading" "vm	50.0" "$(local_db "SELECT machine, five_hour_pct FROM latest_by_account ORDER BY ts DESC LIMIT 1")"
 assert_match "watermarks saved" "$(cat "$LOCAL/state/sync/claude_quotas.json")" '"sent": [0-9]+, "received": [0-9]+, "last_ok_ts": [0-9]+'
 assert_eq "not due yet (110 s): no sync" "10 a: quota fresh enough (5 s)" \
     "$(poll "$NEVER" --sync-with=vm --sync-every=110 --if-older-than=99999 | sed -E 's/\(-?[0-9]+ s\)/(5 s)/')"

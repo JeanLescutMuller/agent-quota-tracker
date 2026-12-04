@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The gate of data/<agent>/account_quotas.db: the only code that writes it.
 
-Collectors (statusline_payload_reader.py, the *_poller.py scripts) hand it a
+Collectors (statusline_usage.py, the *_poller.py scripts) hand it a
 row in the JSONL shape the old files used - {ts, iso, source, ...}. It checks
 the row, extracts the typed columns (ts, percents, resets) and inserts it with
 the JSON kept verbatim in `raw`. A row is not written when:
@@ -15,10 +15,9 @@ the JSON kept verbatim in `raw`. A row is not written when:
     account: two sessions seeing the same reading are two observations.
 A failed poll attempt (`error` set) goes to the poll_errors table instead.
 
-The account's freshest reading is the `latest` view (the reset rule
-applied), read by statusline_payload_reader.py for agent-statusline, by
-auto-job-apply and by the claude-quota poller; until 2026-10-10 this gate also
-kept it in a file, state/quota/claude.
+Each account's freshest reading is the view `latest_by_account` (the reset
+rule applied); a reader takes its session's account (FOR_READERS.md rule 19).
+The view `latest` (one account's reading) is gone since 2026-12-04.
 
 Command line (migration, and later the VM push): one JSONL row per stdin
 line, inserted with the line itself as `raw`:
@@ -34,7 +33,6 @@ each (at most SYNC_LIMIT), and last {"inserted", "duplicate", "rejected",
 "max_rowid"}: the rowid to ask from next time.
 """
 import json
-import math
 import re
 import sys
 import time
@@ -49,7 +47,6 @@ SOURCES = {
 }
 # Per-session fields never belong to an account row.
 SESSION_KEYS = {"session_cost_usd", "prompt_cache", "session_id"}
-FIELD_SEP = "\x1c"   # between the six fields statusline_payload_reader.py prints
 MACHINE_RE = re.compile(r"[A-Za-z0-9-]+")
 # A Claude account's id: its organization uuid.
 ACCOUNT_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -131,11 +128,6 @@ def columns(agent: str, d_row: dict) -> dict:
                 d_col[f"{name}_resets_ts"] = _epoch(d_window.get("resetsAt"))
     # codex_plan_limit_history: finished windows only, no current reading.
     return d_col
-
-
-def _round(pct: float | None) -> int:
-    # Half away from zero, like jq's round (the old bash writer).
-    return int(math.floor((pct or 0) + 0.5))
 
 
 def add_row(db, agent: str, d_row: dict, raw: str | None = None, dedup: bool = True,

@@ -22,7 +22,7 @@ failure, from job-runner's own statuses: so this exits 0 when the history
 was stored, 1 when the attempt failed (the failure is still stored).
 
 These rows carry no current reading, so their percent columns are NULL and
-the `latest` view skips them.
+the view `latest_by_account` skips them.
 """
 import json
 import sys

@@ -10,8 +10,7 @@
 #   databases), the collectors, usage_db.py, and agent_tracker.py, the
 #   `agent-tracker` command (tick, hook start|end, now, check), linked from
 #   ~/.local/bin/agent-tracker; its first line is this machine's python with
-#   -S and its MACHINE_NAME is filled in, as for statusline_payload_reader.py
-#   (the compatibility wrapper the old statusline still runs);
+#   -S and its MACHINE_NAME is filled in;
 # - src/terminal_snapshot.sh: the terminal snapshot (tmux + iTerm2), started by `agent-tracker tick`;
 # - the jobs' job-runner entrypoints (<job>.sh, from jobs/), their dashboard
 #   settings (<job>.conf, given to job-runner's dashboard by put-conf.sh) and one trigger
@@ -203,7 +202,7 @@ step "code"
 for f in "$SCRIPT_DIR"/src/*.py; do
     # The settings merge helpers run from the repo (below), never deployed.
     case "$(basename "$f")" in merge_claude_env.py|merge_claude_hooks.py) continue;; esac
-    if [ "$(basename "$f")" = statusline_payload_reader.py ] || [ "$(basename "$f")" = agent_tracker.py ] || [ "$(basename "$f")" = dashboard.py ]; then
+    if [ "$(basename "$f")" = agent_tracker.py ] || [ "$(basename "$f")" = dashboard.py ]; then
         # Run directly on every statusline render (agent_tracker.py as `agent-tracker tick`): its first
         # line is this machine's interpreter (-S: no site-packages, faster), and its MACHINE_NAME is filled in.
         # dashboard.py (usage-dashboard) too: run directly, and usage_db needs Python 3.10+ (not the Mac's /usr/bin/python3).

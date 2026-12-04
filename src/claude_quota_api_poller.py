@@ -51,7 +51,7 @@ enough, no poll; 75 a 429; 1 any other failure (401, network..., or a
 sync failing for too long). Every attempt is stored, reading or failure.
 
 Note this poller's own `source: "claude_api"` rows are a fallback path now, not
-the primary one: statusline_payload_reader.py stores a free
+the primary one: statusline_usage.py (`agent-tracker tick`) stores a free
 `source: "claude_statusline"` reading on every real message, riding
 Claude Code's own in-memory rate_limits state - no network call, never
 rate-limited. This poller still matters for the gap that push path can't

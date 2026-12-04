@@ -1,8 +1,8 @@
 #!/bin/bash
 # Tests for src/ingest_account_quota.py, the only writer of
 # account_quotas.db: what it stores, what it refuses, its idempotency, the
-# `latest` view (the reset rule is tested with the reader,
-# test_ingest_claude_statusline.sh).
+# `latest_by_account` view (the reset rule is tested with the statusline
+# collector, test_ingest_claude_statusline.sh), the in-place schema upgrade.
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/harness.sh"
 
@@ -53,11 +53,11 @@ assert_eq "reading: ts = poll time, ISO reset -> epoch" "3000	7.0	1767279600	3.0
 assert_eq "failed attempt with its stage, status and Retry-After" "3100	http	429	1820" \
     "$(q "$ADB" "SELECT ts, stage, status, retry_after_s FROM poll_errors")"
 
-section "latest view: the freshest reading by when it was true"
-assert_eq "the API reading at 3000 beats the push readings at 1900" "3000	claude_api" "$(q "$ADB" "SELECT ts, source FROM latest")"
+section "latest_by_account: the freshest reading by when it was true (no account yet: one row)"
+assert_eq "the API reading at 3000 beats the push readings at 1900" "3000	claude_api" "$(q "$ADB" "SELECT ts, source FROM latest_by_account")"
 assert_contains "an older reading written later" \
     "$(ingest claude <<< '{"ts":9000,"source":"claude_statusline","observed_at":2500,"five_hour_pct":1,"seven_day_pct":1}')" '"inserted": 1'
-assert_eq "...does not become latest" "3000" "$(q "$ADB" "SELECT ts FROM latest")"
+assert_eq "...does not become the freshest" "3000" "$(q "$ADB" "SELECT ts FROM latest_by_account")"
 
 section "codex readings: primary/secondary mapped by window length"
 CDB="$RT/data/codex/account_quotas.db"
@@ -66,7 +66,7 @@ plan='{"ts":5001,"iso":"x","source":"codex_plan_limit_history","plan_limit_histo
 assert_contains "both stored" "$(printf '%s\n%s\n' "$codex" "$plan" | ingest codex)" '"inserted": 2'
 assert_eq "5h and 7d columns" "19.0	5100	3.0	9000" \
     "$(q "$CDB" "SELECT five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts FROM account_quotas WHERE source = 'codex_app_server'")"
-assert_eq "plan history has no current reading, so latest skips it" "codex_app_server" "$(q "$CDB" "SELECT source FROM latest")"
+assert_eq "plan history has no current reading, so latest_by_account skips it" "codex_app_server" "$(q "$CDB" "SELECT source FROM latest_by_account")"
 
 section "the command line is idempotent"
 before="$(q "$ADB" "SELECT COUNT(*) FROM account_quotas")"
@@ -74,15 +74,15 @@ printf '%s\n%s\n%s\n' "$row" "$api" "$err" | ingest claude >/dev/null
 assert_eq "re-sending stored rows adds nothing" "$before" "$(q "$ADB" "SELECT COUNT(*) FROM account_quotas")"
 assert_eq "...nor failed attempts" "1" "$(q "$ADB" "SELECT COUNT(*) FROM poll_errors")"
 
-section "machine: from raw, or given; checked; in the latest view"
+section "machine: from raw, or given; checked; in latest_by_account"
 mrow='{"ts":8000,"iso":"x","source":"claude_api","machine":"m-1","api":{"five_hour":{"utilization":9.0}},"api_headers":{},"error":null}'
 ingest claude <<< "$mrow" >/dev/null
 assert_eq "taken from raw" "m-1" "$(q "$ADB" "SELECT machine FROM account_quotas WHERE ts = 8000")"
-assert_eq "the latest view names it" "m-1	9.0" "$(q "$ADB" "SELECT machine, five_hour_pct FROM latest")"
+assert_eq "latest_by_account names it" "m-1	9.0" "$(q "$ADB" "SELECT machine, five_hour_pct FROM latest_by_account")"
 assert_contains "a bad name is rejected" "$(ingest claude <<< '{"ts":8001,"iso":"x","source":"claude_api","machine":"a b","api":{},"error":null}')" '"rejected": 1'
 assert_eq "a row without one: NULL" "" "$(q "$ADB" "SELECT machine FROM account_quotas WHERE ts = 3000")"
 
-section "account (organization uuid): from the row or the response header; checked; latest = the account with the most room"
+section "account (organization uuid): from the row or the response header; checked; latest_by_account one row per account"
 UA="11111111-1111-4111-8111-111111111111"; UB="22222222-2222-4222-8222-222222222222"
 ingest claude <<< '{"ts":9000,"iso":"x","source":"claude_statusline","observed_at":9000,"five_hour_pct":10,"seven_day_pct":50,"five_hour_resets_at":"99999999999","seven_day_resets_at":"99999999999","observed_by_session":"sa","account":"'$UA'"}' >/dev/null
 assert_eq "statusline row: its account stored" "$UA" "$(q "$ADB" "SELECT account FROM account_quotas WHERE ts = 9000")"
@@ -96,7 +96,6 @@ assert g.upsert_accounts(db, [{"name": "a", "org_uuid": sys.argv[2], "config_dir
 NOW=$(date +%s)
 ingest claude <<< '{"ts":'$NOW',"iso":"x","source":"claude_statusline","observed_at":'$NOW',"five_hour_pct":10,"seven_day_pct":50,"five_hour_resets_at":"99999999999","seven_day_resets_at":"99999999999","observed_by_session":"sa2","account":"'$UA'"}' >/dev/null
 ingest claude <<< '{"ts":'$NOW',"iso":"x","source":"claude_api","api":{"five_hour":{"utilization":3.0,"resets_at":"2099-01-01T00:00:00+00:00"},"seven_day":{"utilization":20.0,"resets_at":"2099-01-01T00:00:00+00:00"}},"api_headers":{"anthropic-organization-id":"'$UB'"},"error":null}' >/dev/null
-assert_eq "latest: the account with the most room (b: 80% left, a: 50%), though a's reading is as new" "20.0" "$(q "$ADB" "SELECT seven_day_pct FROM latest")"
 assert_eq "latest_by_account: one row per account, named" "$UA	a	50.0
 $UB	b	20.0" "$(q "$ADB" "SELECT account, name, seven_day_pct FROM latest_by_account WHERE account IN ('$UA','$UB') ORDER BY name")"
 assert_eq "accounts table replaced as a whole" "1" "$(AGENT_TRACKER_HOME="$RT" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import ingest_account_quota as g, usage_db
@@ -112,5 +111,19 @@ later_api='{"ts":7000,"iso":"x","source":"claude_api","api":{"five_hour":{"utili
 later_err='{"ts":7100,"iso":"x","source":"claude_api","api":null,"api_headers":null,"error":{"stage":"network","type":"URLError"}}'
 assert_contains "a reading and a failed attempt still stored" "$(printf '%s\n%s\n' "$later_api" "$later_err" | ingest claude)" '"inserted": 2'
 assert_eq "...the new column left empty" "8.0	" "$(q "$ADB" "SELECT five_hour_pct, later FROM account_quotas WHERE ts = 7000")"
+
+section "schema 5 -> 6 in place: the view latest dropped by the first open for writing (2026-12-04)"
+V5="$RT/v5/data/claude/account_quotas.db"
+AGENT_TRACKER_HOME="$RT/v5" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import usage_db
+db = usage_db.open_account("claude")
+db.execute("CREATE VIEW latest AS SELECT ts FROM account_quotas")
+db.execute("PRAGMA user_version = 5")' "$SRC_DIR"
+views() { q "$V5" "SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM sqlite_master WHERE name = 'latest')"; }
+AGENT_TRACKER_HOME="$RT/v5" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import usage_db; usage_db.open_account("claude", readonly=True)' "$SRC_DIR"
+assert_eq "a read-only open changes nothing" "5	1" "$(views)"
+AGENT_TRACKER_HOME="$RT/v5" python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import usage_db; usage_db.open_account("claude")' "$SRC_DIR"
+assert_eq "an open for writing: version 6, no view latest" "6	0" "$(views)"
+assert_eq "...latest_by_account kept" "1" "$(q "$V5" "SELECT COUNT(*) FROM sqlite_master WHERE name = 'latest_by_account'")"
+assert_eq "a new database: version 6, no view latest" "6	0" "$(q "$ADB" "SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM sqlite_master WHERE name = 'latest')")"
 
 harness_summary

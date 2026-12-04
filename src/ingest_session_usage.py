@@ -2,7 +2,7 @@
 """The gate of data/<agent>/sessions_usages.db: the only code that writes it.
 
 Three kinds of rows, from three collectors:
-  - session snapshots (statusline_payload_reader.py): a session's cumulative
+  - session snapshots (statusline_usage.py): a session's cumulative
     cost, model and prompt-cache statistics at one observed_at. Skipped when
     they repeat the session's latest snapshot (dedup on), as before.
   - telemetry events (telemetry_receiver.py): Claude Code's own per-request

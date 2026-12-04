@@ -32,15 +32,14 @@ RT="$th_home/opt/agent-tracker"
 run_script install.sh "$th_home"
 assert_status "exits 0" 0 "$TH_STATUS"
 assert_file_missing "no bin/ any more: agent-statusline runs the reader itself" "$RT/bin"
-for f in usage_db.py ingest_account_quota.py ingest_session_usage.py statusline_payload_reader.py statusline_usage.py agent_tracker.py \
+for f in usage_db.py ingest_account_quota.py ingest_session_usage.py statusline_usage.py agent_tracker.py \
     claude_quota_api_poller.py codex_quota_api_poller.py codex_plan_history_poller.py \
     telemetry_receiver.py transcript_reader.py quota_rules.py; do
     assert_file_exists "$f deployed" "$RT/src/$f"
 done
-assert_eq "the reader runs directly: this machine's python, -S" "#!$(command -v python3) -S" "$(head -1 "$RT/src/statusline_payload_reader.py")"
-assert_not_contains "...with this machine's name filled in" "$(cat "$RT/src/statusline_payload_reader.py")" 'MACHINE_NAME = "__MACHINE_NAME__"'
-[ -x "$RT/src/statusline_payload_reader.py" ]
-assert_status "...and executable" 0 $?
+assert_file_missing "no compatibility wrapper any more (2026-12-04)" "$RT/src/statusline_payload_reader.py"
+[ -x "$RT/src/agent_tracker.py" ]
+assert_status "agent_tracker.py executable" 0 $?
 assert_file_missing "no database before the first write" "$RT/data/claude/account_quotas.db"
 assert_file_exists "data/claude/ created" "$RT/data/claude"
 assert_file_exists "data/codex/ created" "$RT/data/codex"
@@ -89,6 +88,9 @@ payload="$(printf '{"session_id":"u-install","cwd":"/x","transcript_path":"%s","
 out="$(printf '%s' "$payload" | env HOME="$th_home" "$th_home/.local/bin/agent-tracker" tick)"
 assert_eq "stdout is stdin" "$payload" "$out"
 assert_eq "last_seen.json in the deployed runtime" "u-install" "$(jq -r .uuid "$RT/data/sessions/u-install/last_seen.json")"
+assert_eq "its reading in the deployed runtime's database" "1	21.0" \
+    "$(python3 -c "import sqlite3; print(*sqlite3.connect('$RT/data/claude/account_quotas.db').execute('SELECT COUNT(*), MAX(five_hour_pct) FROM account_quotas').fetchone(), sep='\t')")"
+assert_file_missing "no state file" "$RT/state/quota/claude"
 assert_eq "quota_latest.a.json in the deployed runtime" "21" "$(jq -r .five_hour.used_percentage "$RT/data/claude/quota_latest.a.json")"
 assert_eq "...the machine name filled in at install" "$(cd "$REPO_ROOT/src" && python3 -c 'import usage_db; print(usage_db.machine_name())')" \
     "$(jq -r .machine "$RT/data/claude/quota_latest.a.json")"
@@ -98,14 +100,6 @@ assert_contains "...says so" "$TH_OUT" "statusLine"
 assert_not_contains "...but the hooks are there" "$TH_OUT" "hook SessionStart not registered"
 rm -rf "$RT/data/sessions/u-install" "$RT/data/claude/quota_latest.a.json" "$RT/data/claude/account_quotas.db"* "$RT/data/claude/sessions_usages.db"*
 
-section "the deployed reader writes into the deployed runtime's databases, and prints the reading"
-printf '{"type":"assistant","timestamp":"2026-01-01T10:00:00Z"}\n' > "$th_home/t.jsonl"
-out="$(printf '{"transcript_path":"%s","session_id":"s1","rate_limits":{"five_hour":{"used_percentage":12}}}' "$th_home/t.jsonl" \
-    | env HOME="$th_home" "$RT/src/statusline_payload_reader.py")"
-assert_eq "one account row" "1" \
-    "$(python3 -c "import sqlite3; print(sqlite3.connect('$RT/data/claude/account_quotas.db').execute('SELECT COUNT(*) FROM account_quotas').fetchone()[0])")"
-assert_eq "its reading printed" "12" "$(cut -d $'\034' -f1 <<< "$out")"
-assert_file_missing "no state file" "$RT/state/quota/claude"
 rm -rf "$th_home"
 
 section "telemetry env merge leaves every other settings key alone"

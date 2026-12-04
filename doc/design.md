@@ -41,8 +41,8 @@ Data only flows 2 → 3 → 4 and 1 → 4. Only Categories 1 and 3 cross machine
  │                                                  │ (the Mac's    │          H-Frank-1.db (the VM's own)             │
  │                                                  │  aggregates)  │                                                  │
  │                                                  │               │                                                  │
- │ read by: agent-statusline (the printed line),    │               │ CAT 4  a reader (FOR_READERS.md): Categories 1+3 │
- │          auto-job-apply (view latest)                │               │                                                  │
+ │ read by: agent-statusline (quota_latest.<name>), │               │ CAT 4  a reader (FOR_READERS.md): Categories 1+3 │
+ │          auto-job-apply (latest_by_account)      │               │                                                  │
  └──────────────────────────────────────────────────┘               └──────────────────────────────────────────────────┘
 ```
 
@@ -52,7 +52,7 @@ Data only flows 2 → 3 → 4 and 1 → 4. Only Categories 1 and 3 cross machine
 
 | Cat. | File | Table | One row = | Unit | From |
 |---|---|---|---|---|---|
-| 1 | `data/claude/account_quotas.db` (Mac and VM, the same rows) | `account_quotas` + view `latest` | one reading, with the machine that took it | % 5h and 7d, reset times | Anthropic API, statusline payload |
+| 1 | `data/claude/account_quotas.db` (Mac and VM, the same rows) | `account_quotas` + view `latest_by_account` | one reading, with the machine that took it | % 5h and 7d, reset times | Anthropic API, statusline payload |
 | 1 | same | `poll_errors` | one failed poll (this machine only) | — | the poller |
 | 2 | `data/claude/sessions_usages.db` (each machine its own) | `session_snapshots` | one session's running total, when it changes | $ (all models together), cache statistics | statusline payload |
 | 2 | same | `telemetry` + view `telemetry_requests` | one telemetry event (the view: one per request) | tokens + Claude Code's $ per request | Claude Code (OTLP) |
@@ -86,8 +86,7 @@ Data only flows 2 → 3 → 4 and 1 → 4. Only Categories 1 and 3 cross machine
 ├── data/snapshots/                <boot_ts>.tsv: the terminal snapshot (tmux + iTerm2), for `ares tmux` (§14); .last_run
 ├── data/_archive/                  copies kept by the migrations (the old push copies included), and their log
 ├── state/                          sync/claude_quotas.json (Mac), push/watermarks.json (Mac), transcript_reader/ (Codex offsets)
-├── logs/                           otel-receiver.{log,err}; tick-errors.log, hook-errors.log (agent-tracker's failures);
-│                                   statusline_reader.err (the compatibility wrapper's last failure)
+├── logs/                           otel-receiver.{log,err}; tick-errors.log, hook-errors.log (agent-tracker's failures)
 ├── codex-plugin/, codex-marketplace/  agent-tracker's Codex hooks, registered by `codex plugin` (Mac)
 └── com.jeanlescut.agent-tracker.*.plist / .service / .timer   trigger files, symlinked from the OS folders
 ~/.local/bin/agent-tracker          link to ~/opt/agent-tracker/src/agent_tracker.py
@@ -108,21 +107,21 @@ Data only flows 2 → 3 → 4 and 1 → 4. Only Categories 1 and 3 cross machine
 - **Dedup**: the gate drops only a re-render (same session, `observed_at`, percents and resets). A new observation with the same percent is kept.
 - **`poll_errors` stays on its machine** (P2): a 429 or a 401 concerns one machine's login token.
 
-### 3.2 View `latest` and the reset rule (P5)
+### 3.2 View `latest_by_account` and the reset rule (P5)
 
-`latest` = the freshest reading, any source, any machine, with the reset rule applied when read, for each window separately:
+`latest_by_account` = each account's freshest reading, any source, any machine, with the reset rule applied when read, for each window separately (the view `latest`, one account's reading, was removed on 2026-12-04):
 
 ```
 pct = 0 and resets_ts = NULL     when resets_ts <= now       (the window has reset, no reading since)
 otherwise the reading's own values
 ```
 
-| Time | Stored | `latest` gives |
+| Time | Stored | `latest_by_account` gives |
 |---|---|---|
 | 10:00 | a reading: 5h 50%, resets 12:00; 7d 20%, resets Monday 19:00 | 5h 50% · 7d 20% |
 | 12:30, no newer reading | nothing new | **5h 0%, no reset time** · 7d 20% |
 
-Columns: `ts, dt, source, machine, five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts`. Only real observations are stored: no predicted 0% rows.
+Columns: `account, name, ts, dt, source, machine, five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts`. Only real observations are stored: no predicted 0% rows.
 
 ### 3.3 The sync (P3)
 
@@ -166,7 +165,6 @@ my-setup's `claude-account` lets one machine run sessions on several claude.ai a
 
 ```
 session on account X ──tick──► account_quotas (account = uuid of X) ──► latest_by_account ──► quota_latest.X.json ──► status line of X
-                                                                      └──► latest = the account with the most room (readers that mean "the quota")
 poller, every minute: for each account logged in here: its own token, its own freshness, its own 429 wait
 ```
 
@@ -174,7 +172,7 @@ poller, every minute: for each account logged in here: its own token, its own fr
 |---|---|
 | `account_quotas.account`, `telemetry.account` | the organization uuid; NULL = before 2026-11-19 = the account named a (insert-only: never backfilled). Migrations: `migrate_to_target.py accounts-v4`, then `accounts-v5` (2026-11-22) |
 | table `accounts` (this machine's, written by the poller through the gate) | `name` (a, b), `org_uuid`, `config_dir`, `seen_ts` |
-| view `latest` | **the reading of the account with the most room left**: room = 100 - max(5h %, 7d %), a reading younger than 15 min first, a tie: the first name (the rule of my-setup's `claude`); the readers that mean "the quota" (agent-tracker's statusline reader, tasks, auto-job-apply) read it |
+| view `latest` | removed 2026-12-04 (schema 6, dropped in place by the first open for writing: `usage_db.UPGRADES`); it was the reading of the account with the most room left. Readers take the session's account in `latest_by_account` |
 | view `latest_by_account` | one row per account (NULL account = the account named a), same reset rule; `name` NULL for an account this machine does not know |
 | `data/claude/quota_latest.<name>.json` | `quota_latest.json`'s shape (Codex's file keeps that name) + `account_name`, `account`; one file per account, no unsuffixed Claude file |
 | `data/claude/accounts.json` | cache `{config folder: {name, org_uuid}}` written by the poller (`claude_accounts.py`); `tick` reads it, so it stays fast |
@@ -188,7 +186,7 @@ Not done: the 5-min `slots` by account (a later change if wanted); choosing the 
 
 | Store | Tables | Written by |
 |---|---|---|
-| `data/claude/sessions_usages.db` | `session_snapshots` (statusline: session cost, cache statistics), `telemetry` (one row per event, Claude Code's own $), view `telemetry_requests` | `ingest_session_usage.py`, from `statusline_payload_reader.py` and `telemetry_receiver.py` (service `otel`) |
+| `data/claude/sessions_usages.db` | `session_snapshots` (statusline: session cost, cache statistics), `telemetry` (one row per event, Claude Code's own $), view `telemetry_requests` | `ingest_session_usage.py`, from `statusline_usage.py` (`agent-tracker tick`) and `telemetry_receiver.py` (service `otel`) |
 | `~/.claude/projects/**/*.jsonl` | Claude Code's transcripts | Claude Code; deleted after 365 days |
 
 Never sent anywhere. No $ computed by us: the only $ is Claude Code's own (telemetry, snapshots).
@@ -281,18 +279,17 @@ Since 2026-11 (deployed with the rename, `doc/deploy_migration.md`): the display
 | `agent-tracker tick` in the `statusLine` chain | my-setup (`claude-config/modules/claude_config.sh`) | Claude Code runs it every 10 s + each message | copies stdin to stdout byte for byte, then `last_seen.json`, the usage rows, `quota_latest.json` (§14) |
 | `~/opt/agent-tracker/data/claude/quota_latest.json` | this repo: `tick` (statusline readings) and the pollers (their own and synced readings), when fresher | agent-statusline's Claude provider | the account's freshest reading, `rate_limits` shape; the reader applies the reset rule (`FOR_READERS.md` §4) |
 
-Until that switch, the old interface below still works: the compatibility wrapper `statusline_payload_reader.py`.
+The old interface, `src/statusline_payload_reader.py` (stored the payload, printed the view `latest` as six `\x1c`-separated fields), was removed on 2026-12-04.
 
 | Interface (old) | Written by | Read by | What |
 |---|---|---|---|
-| `~/opt/agent-tracker/src/statusline_payload_reader.py` | this repo; executable, `install.sh` writes its first line (this machine's python with `-S`) and its machine name | agent-statusline's Claude provider runs it on every render | takes the raw payload on stdin, stores the reading (and the session snapshot), then prints the view `latest` as one line of six `\x1c`-separated fields: `five_pct five_reset week_pct week_reset source observed_at` (percents rounded half up). Always exits 0; on any failure it prints nothing and the status line shows its own payload's reading |
 | `~/opt/agent-statusline/state/heartbeat/{claude,codex}` | agent-statusline, every render (removed 2026-11) | nobody since 2026-11: the quota jobs read `data/sessions/*/last_seen.json` (§3.4) | only the mtime: a status line is on screen |
 
 Without agent-statusline there are no statusline readings and no session snapshots: Claude Code runs a single `statusLine` command. The quota then comes from the poller only.
 
 ### 7.2 auto-job-apply
 
-`runner/limits.py` reads `SELECT five_hour_pct, five_hour_resets_ts, seven_day_pct, seven_day_resets_ts, ts FROM latest` from `account_quotas.db`, opened with `PRAGMA query_only = ON`.
+`runner/limits.py` reads its account's row of `latest_by_account` (since 2026-12-04; the view `latest` before) from `account_quotas.db`, opened with `PRAGMA query_only = ON`.
 
 ### 7.3 Every other reader (P11)
 
@@ -336,7 +333,7 @@ aggregates.sh ─▶ 1 transcript_reader.py ─▶ intermediary.db           agg
 | Category 3 `slots` (Mac, VM) | LIVE | history since 2026-07-30; `usd` since 2026-09-30 |
 | the Mac's slots on the VM | LIVE | `data/claude/aggregates/chan-lescut-macbook-pro.db`, the same rows as the Mac's |
 | P13 `data/claude/intermediary.db`, P14 one aggregates file per machine | LIVE | since 2026-10-12 18:45 UTC; the slots still equal a separate count of every request (Mac 3,331, VM 41) |
-| readers: agent-statusline, auto-job-apply | LIVE | the printed line; the view `latest` |
+| readers: agent-statusline, auto-job-apply | LIVE | `quota_latest.<name>.json`; the view `latest_by_account` |
 | Category 4 | PARTIAL | a reader's (`FOR_READERS.md`); this repo's own analysis: `adhoc_quotas_analysis/`; the page `usage-dashboard` (§10, since 2026-11-24); `data/claude/quota_rules.json` (since 2026-11-27: the rules every reader that compares accounts needs, `FOR_READERS.md` rule 20) |
 | Codex: `codex-quota`, `codex-plan-history`, its turns (Mac) | LIVE | outside the four categories; its rows no longer reach the VM (§13) |
 
@@ -360,7 +357,7 @@ VM deploy: rsync the repo to `~/dev/agents/agent-tracker` there, run its `instal
 | Something looks wrong in… | Look at (on that machine) |
 |---|---|
 | any job | job-runner's dashboard `http://babisnas:8097`; each run's output in `~/opt/job-runner/logs/agent-tracker.<job>/<machine>/`, its statuses in `~/opt/job-runner/status/agent-tracker.<job>/<machine>.tsv` |
-| the quota on the status line | `data/claude/quota_latest.json`; `logs/tick-errors.log` (absent if `tick` never failed); before the switch, `logs/statusline_reader.err`; then `SELECT * FROM latest` |
+| the quota on the status line | `data/claude/quota_latest.json`; `logs/tick-errors.log` (absent if `tick` never failed); then `SELECT * FROM latest_by_account` |
 | the session files | `agent-tracker check` (one line per problem), `agent-tracker now`; `logs/tick-errors.log`, `logs/hook-errors.log` |
 | the sync | the Mac's `claude-quota` last line (`sync ↑n ↓n` or `H-Frank-1 not reached`); `state/sync/claude_quotas.json` |
 | the slots, or their copy on the VM | `python3 adhoc_quotas_analysis/migrate_to_target.py check-intermediary`; the Mac's `aggregates` last line (`sent n to H-Frank-1`); `state/push/watermarks.json` |
@@ -387,8 +384,8 @@ Proposed by the agent, each validated by Jean: P1–P12 and P15 on 2026-10-10, P
 | P2 | `poll_errors` never synced | a 429 or a 401 is about one machine's login token | — |
 | P3 | the Mac syncs, the VM is passive; both ways in one ssh call, every 2 min | the VM cannot reach the Mac (NAT, sleep) | `--peer` (one-way copies); the push of whole databases (128 MB for the first sync) |
 | P4 | thresholds Mac 110 / 300 s, VM 290 / 480 s | the Mac polls first; the VM only once the Mac's reading could not have arrived | — |
-| P5 | the reset rule in the view `latest`, applied when read | the database keeps only observations | predicted 0% rows; a state file `state/quota/claude` |
-| P6 | the reader is executable and prints the line itself | one process per render (about 24 ms) | a `bin/` wrapper + a state file read afterwards |
+| P5 | the reset rule in the view `latest_by_account`, applied when read | the database keeps only observations | predicted 0% rows; a state file `state/quota/claude` |
+| P6 | the statusline collector (`agent-tracker tick`; the printing reader until 2026-12-04) is executable, run directly | one process per render (about 24 ms) | a `bin/` wrapper + a state file read afterwards |
 | P7 | the intermediary tables local and deletable | everything in it is rebuilt from Category 2 | `requests` kept in `sessions_usages.db` with a $ computed by us |
 | P8 | `cache_write_unknown_tokens` | telemetry gives no 5m / 1h split (6% of cache writes) | — |
 | P9 | the old push copies moved whole to an archive, untouched | that move is the backup | — |

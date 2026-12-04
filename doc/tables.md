@@ -31,7 +31,7 @@ When each runs: `doc/design.md` §8.
 
 | Collector | Upstream source | Writes (through its gate) |
 |---|---|---|
-| **Statusline reader**: `src/statusline_usage.py`, run by `agent-tracker tick` on every Claude render (until the statusline switch also by the wrapper `src/statusline_payload_reader.py`, which prints the `latest` line) | Statusline stdin (Upstream §3.1) | `account_quotas` + `session_snapshots` (both `source: "claude_statusline"`); `tick` also offers the reading to `data/claude/quota_latest.json` (`FOR_READERS.md` §4) |
+| **Statusline reader**: `src/statusline_usage.py`, run by `agent-tracker tick` on every Claude render | Statusline stdin (Upstream §3.1) | `account_quotas` + `session_snapshots` (both `source: "claude_statusline"`); `tick` also offers the reading to `data/claude/quota_latest.json` (`FOR_READERS.md` §4) |
 | **Claude poller**: `src/claude_quota_api_poller.py` | `GET /api/oauth/usage` (Upstream §3.5) | `account_quotas` (`source: "claude_api"`) or `poll_errors` |
 | **Codex poller**: `src/codex_quota_api_poller.py` | app-server `account/rateLimits/read` + `account/usage/read` (Upstream §4.3) | codex `account_quotas` (`source: "codex_app_server"`) or `poll_errors` |
 | **Codex plan-history poller**: `src/codex_plan_history_poller.py` | ChatGPT backend `plan_limit_history?days=7` (Upstream §4.4) | codex `account_quotas` (`source: "codex_plan_limit_history"`) or `poll_errors` |
@@ -76,7 +76,7 @@ Coverage that follows from this:
 
 ---
 
-## 3. Category 1 · Claude readings: `account_quotas`, `poll_errors`, view `latest`
+## 3. Category 1 · Claude readings: `account_quotas`, `poll_errors`, view `latest_by_account`
 
 `account_quotas` holds every Claude meter reading, statusline rows and poller rows, told apart by `source`, with typed columns extracted (`doc/design.md` §3.1). It continues `data/claude/account.jsonl` (172,389 lines on 2026-10-08, migrated verbatim) and, before 2026-09-30, `data/claude-quota-history.jsonl`. **Rows come in several shapes** (§3.1, §3.2 and their older formats): readers of `raw` must sniff the shape; the typed columns already do. `poll_errors` has the poller row's shape with `error` set.
 
@@ -120,9 +120,9 @@ About 89% of account rows **[verified]**. Every render that writes an account ro
 - No `observed_at`: `ts` is the reading time.
 - Older shapes: rows before 2026-08-30 have no `source` key (treat as `"claude_api"`); rows before 2026-08-26 carry `token_deltas` / `baseline` instead of `api_headers` (computed from transcripts by the old poller, never from the API).
 
-### 3.3 The view `latest`, and the line the reader prints
+### 3.3 The view `latest_by_account`
 
-`latest` is the freshest reading **of the account with the most room left** (room = 100 - max(5h %, 7d %); a reading younger than 15 min first; a tie: the first name; since 2026-11-19 `account_quotas.account` holds the organization uuid, `latest_by_account` has one row per account, `accounts` is this machine's account list: `doc/design.md` §3.5), any source, any machine, with the reset rule applied: `doc/design.md` §3.2 (columns, rule, example). The statusline reader prints it for agent-statusline as six `\034`-separated fields, `five_pct, five_reset, week_pct, week_reset, source, observed_at`: percents rounded (the display does integer arithmetic), a passed reset empty.
+`latest_by_account` is each account's freshest reading (one row per organization uuid, `account_quotas.account` since 2026-11-19; a NULL account is the account named a; `name` from `accounts`, this machine's account list: `doc/design.md` §3.5), any source, any machine, with the reset rule applied: `doc/design.md` §3.2 (columns, rule, example). The view `latest` (the account with the most room left) and the six-field line the reader printed from it were removed on 2026-12-04.
 
 ---
 
@@ -231,7 +231,7 @@ Both objects are the **full raw RPC results**. `dailyUsageBuckets` is the only a
 
 ### 6.2 Plan history: `source: "codex_plan_limit_history"`, same table
 
-About one row a day, from 2026-09-30. No current reading: the percent columns are NULL and `latest` skips them.
+About one row a day, from 2026-09-30. No current reading: the percent columns are NULL and `latest_by_account` skips them.
 
 ```json
 {"ts": 1790772845, "iso": "2026-09-30T12:14:05Z", "source": "codex_plan_limit_history",

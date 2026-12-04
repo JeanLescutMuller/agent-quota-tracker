@@ -53,7 +53,7 @@ Code: `src/` (deployed flat to `~/opt/agent-tracker/src/`; the gates are `ingest
 | **send** | the Mac's `aggregates` job copying its new slots to the central | push (the old job that copied every row) |
 | **gate** | the only code that writes a database (`ingest_*.py`) | writer, ingester |
 | **collector** | code that reads one upstream source and hands rows to a gate: the statusline reader, the pollers, the telemetry receiver, the transcript reader (`doc/tables.md` §2.1) | writer |
-| **reset rule** | a window whose reset time has passed reads 0%, in the view `latest` | — |
+| **reset rule** | a window whose reset time has passed reads 0%, in the view `latest_by_account` | — |
 | **reader** | any other project reading this data (`FOR_READERS.md`) | consumer, client |
 | **Claude session** | one conversation of Claude Code (or Codex), named by its UUID | "session" alone, when a tmux session could be meant |
 | **Claude session folder** | `data/sessions/<uuid>/`: `last_seen.json` and `lifecycle.jsonl` | |
